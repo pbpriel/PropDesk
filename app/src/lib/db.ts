@@ -1,5 +1,20 @@
 import Database from 'better-sqlite3'
+import fs from 'fs'
 import path from 'path'
+
+function getDbPath(): string {
+  if (process.env.DATABASE_PATH) return process.env.DATABASE_PATH
+
+  if (process.env.VERCEL) {
+    const dir = '/tmp/data'
+    fs.mkdirSync(dir, { recursive: true })
+    return path.join(dir, 'propdesk.db')
+  }
+
+  const dir = path.join(process.cwd(), 'data')
+  fs.mkdirSync(dir, { recursive: true })
+  return path.join(dir, 'propdesk.db')
+}
 
 declare global {
   // eslint-disable-next-line no-var
@@ -8,7 +23,7 @@ declare global {
 
 function getDb(): Database.Database {
   if (!global.__db) {
-    const dbPath = path.join(process.cwd(), 'data', 'propdesk.db')
+    const dbPath = getDbPath()
     global.__db = new Database(dbPath)
     global.__db.pragma('journal_mode = WAL')
     global.__db.pragma('foreign_keys = ON')

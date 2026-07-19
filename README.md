@@ -159,3 +159,36 @@ SQLite data is stored in `app/data/propdesk.db`. The schema is created automatic
 Ticket statuses: `open`, `in_progress`, `resolved`, `closed`.
 
 Ticket priorities: `low`, `normal`, `high`, `urgent`.
+
+## Deploy via GitHub
+
+PropDesk is a full-stack Next.js app (API routes + SQLite), so it needs a Node.js host. The repo includes GitHub Actions workflows for CI and deployment to [Vercel](https://vercel.com).
+
+### Option 1: Vercel + GitHub (recommended)
+
+1. Go to [vercel.com/new](https://vercel.com/new) and import **pbpriel/PropDesk** from GitHub.
+2. Set **Root Directory** to `app`.
+3. Add environment variables:
+   - `ADMIN_PASSWORD` — admin login password
+   - `JWT_SECRET` — random secret for session tokens
+4. Click **Deploy**.
+
+Vercel will build and publish the app on every push to `main`. Your live URL will look like `https://propdesk.vercel.app`.
+
+> **Note:** On Vercel, SQLite runs on ephemeral storage (`/tmp`). Data resets when the server cold-starts. Fine for demos; use a hosted database for production.
+
+### Option 2: GitHub Actions deploy
+
+The repo includes `.github/workflows/deploy.yml`, which deploys to Vercel on push to `main`.
+
+Add these [repository secrets](https://github.com/pbpriel/PropDesk/settings/secrets/actions) in GitHub:
+
+| Secret | Where to find it |
+|--------|------------------|
+| `VERCEL_TOKEN` | [Vercel account tokens](https://vercel.com/account/tokens) |
+| `VERCEL_ORG_ID` | Vercel project settings → General |
+| `VERCEL_PROJECT_ID` | Vercel project settings → General |
+| `ADMIN_PASSWORD` | Your chosen admin password |
+| `JWT_SECRET` | Your chosen JWT secret |
+
+CI runs on every pull request and push via `.github/workflows/ci.yml`.

@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { readStoredFile } from '@/lib/storage'
+import { resolveStoredFile } from '@/lib/storage'
+
+export const dynamic = 'force-dynamic'
 
 export async function GET(
   _request: NextRequest,
   { params }: { params: { path: string[] } },
 ) {
   const storageKey = params.path.join('/')
-  const file = readStoredFile(storageKey)
+  const file = await resolveStoredFile(storageKey)
 
   if (!file) {
     return NextResponse.json({ error: 'File not found' }, { status: 404 })
+  }
+
+  if (file.kind === 'redirect') {
+    return NextResponse.redirect(file.url, 307)
   }
 
   return new NextResponse(new Uint8Array(file.buffer), {

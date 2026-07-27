@@ -48,14 +48,28 @@ export default function AdminDashboard() {
   const [search, setSearch] = useState('')
   const [newProp, setNewProp] = useState({ name: '', address: '' })
   const [addingProp, setAddingProp] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const router = useRouter()
 
   const loadData = useCallback(async () => {
-    const [tr, pr] = await Promise.all([fetch('/api/tickets'), fetch('/api/properties')])
-    if (tr.status === 401) { router.push('/admin/login'); return }
-    setTickets(await tr.json())
-    setProperties(await pr.json())
-    setLoading(false)
+    setLoadError('')
+    try {
+      const [tr, pr] = await Promise.all([fetch('/api/tickets'), fetch('/api/properties')])
+      if (tr.status === 401) {
+        router.push('/admin/login')
+        return
+      }
+      if (!tr.ok || !pr.ok) {
+        setLoadError('Failed to load dashboard data. Please refresh or sign in again.')
+        return
+      }
+      setTickets(await tr.json())
+      setProperties(await pr.json())
+    } catch {
+      setLoadError('Failed to load dashboard data. Please refresh the page.')
+    } finally {
+      setLoading(false)
+    }
   }, [router])
 
   useEffect(() => { loadData() }, [loadData])
@@ -127,6 +141,27 @@ export default function AdminDashboard() {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <p className="text-slate-400">Loading...</p>
+      </div>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="text-center space-y-4 max-w-md">
+          <p className="text-red-600">{loadError}</p>
+          <div className="flex gap-3 justify-center">
+            <button
+              onClick={() => { setLoading(true); loadData() }}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700"
+            >
+              Retry
+            </button>
+            <Link href="/admin/login" className="px-4 py-2 border border-slate-300 rounded-lg text-sm text-slate-700 hover:bg-slate-100">
+              Sign in
+            </Link>
+          </div>
+        </div>
       </div>
     )
   }

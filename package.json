@@ -6,6 +6,8 @@
     "dev": "npm run dev --prefix app",
     "build": "npm run build --prefix app",
     "start": "npm run start --prefix app",
+    "typecheck": "npm run typecheck --prefix app",
+    "test:smoke": "npm run test:smoke --prefix app",
     "install:app": "npm install --prefix app"
   }
 }

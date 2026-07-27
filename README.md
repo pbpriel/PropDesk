@@ -30,9 +30,9 @@ PropDesk/
 ├── README.md
 ├── package.json          # Root scripts (delegates to app/)
 └── app/                  # Next.js application
-    ├── src/              # Application source
+    ├── src/              # Application source (app/, middleware.ts, lib/, …)
     ├── data/             # SQLite database files
-    ├── middleware.ts
+    ├── scripts/          # CI smoke tests and checks
     ├── next.config.js
     ├── package.json
     ├── tailwind.config.js

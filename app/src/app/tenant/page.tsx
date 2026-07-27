@@ -15,14 +15,21 @@ interface Property {
 
 interface Ticket {
   id: number
+  property_id: number
   property_name: string
+  tenant_name: string
+  tenant_email: string
+  tenant_phone: string | null
   title: string
-  status: string
-  priority: string
+  description: string
   category: string
+  priority: string
+  status: string
   created_at: string
   attachments?: TicketAttachment[]
 }
+
+const EDITABLE_STATUSES = new Set(['open'])
 
 const CATEGORIES = [
   { value: 'plumbing', label: 'Plumbing' },
@@ -82,6 +89,12 @@ export default function TenantPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [fileError, setFileError] = useState('')
   const [submitError, setSubmitError] = useState('')
+  const [editingTicket, setEditingTicket] = useState<Ticket | null>(null)
+  const [editForm, setEditForm] = useState(EMPTY_FORM)
+  const [editLoading, setEditLoading] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editFiles, setEditFiles] = useState<File[]>([])
+  const [editFileError, setEditFileError] = useState('')
 
   useEffect(() => {
     fetch('/api/properties')
@@ -112,7 +125,7 @@ export default function TenantPage() {
   }
 
   async function uploadAttachments(ticketId: number, files: File[]) {
-    if (files.length === 0) return true
+    if (files.length === 0) return { ok: true as const }
 
     const formData = new FormData()
     for (const file of files) {
@@ -126,11 +139,22 @@ export default function TenantPage() {
 
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
-      setSubmitError(data.error || 'Ticket was created, but some files failed to upload')
-      return false
+      return {
+        ok: false as const,
+        error: data.error || 'Some files failed to upload',
+      }
     }
 
-    return true
+    return { ok: true as const }
+  }
+
+  async function refreshMyTickets() {
+    if (!trackEmail.trim()) return
+    const res = await fetch(`/api/tickets?email=${encodeURIComponent(trackEmail)}`)
+    if (res.ok) {
+      setMyTickets(await res.json())
+      setTrackSearched(true)
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -161,11 +185,13 @@ export default function TenantPage() {
         return
       }
 
-      const uploadsOk = await uploadAttachments(data.id, selectedFiles)
+      const uploadResult = await uploadAttachments(data.id, selectedFiles)
       setSubmittedId(data.id)
       setSelectedFiles([])
-      if (uploadsOk || selectedFiles.length === 0) {
+      if (uploadResult.ok || selectedFiles.length === 0) {
         setView('success')
+      } else {
+        setSubmitError(uploadResult.error || 'Ticket was created, but some files failed to upload')
       }
     } catch {
       setSubmitError('Network error — could not reach the server')
@@ -179,13 +205,103 @@ export default function TenantPage() {
     setTrackLoading(true)
     setTrackSearched(false)
     try {
-      const res = await fetch(`/api/tickets?email=${encodeURIComponent(trackEmail)}`)
-      if (res.ok) {
-        setMyTickets(await res.json())
-        setTrackSearched(true)
-      }
+      await refreshMyTickets()
     } finally {
       setTrackLoading(false)
+    }
+  }
+
+  function openEditModal(ticket: Ticket) {
+    setEditingTicket(ticket)
+    setEditForm({
+      property_id: String(ticket.property_id),
+      tenant_name: ticket.tenant_name,
+      tenant_email: trackEmail,
+      tenant_phone: ticket.tenant_phone ?? '',
+      title: ticket.title,
+      description: ticket.description,
+      category: ticket.category,
+      priority: ticket.priority,
+    })
+    setEditError('')
+    setEditFiles([])
+    setEditFileError('')
+  }
+
+  function handleEditFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? [])
+    setEditFileError('')
+
+    const ticket = editingTicket
+    const existingCount = ticket?.attachments?.length ?? 0
+    if (existingCount + files.length > MAX_ATTACHMENTS_PER_TICKET) {
+      setEditFileError(`You can have up to ${MAX_ATTACHMENTS_PER_TICKET} attachments per ticket`)
+      setEditFiles([])
+      e.target.value = ''
+      return
+    }
+
+    const errors = files.map(file => validateAttachmentFile(file)).filter(Boolean)
+    if (errors.length > 0) {
+      setEditFileError(errors.join('. '))
+      setEditFiles([])
+      e.target.value = ''
+      return
+    }
+
+    setEditFiles(files)
+  }
+
+  async function handleEditSave(e: React.FormEvent) {
+    e.preventDefault()
+    if (!editingTicket) return
+
+    setEditLoading(true)
+    setEditError('')
+
+    try {
+      const res = await fetch(`/api/tickets/${editingTicket.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_email: trackEmail,
+          tenant_name: editForm.tenant_name,
+          tenant_phone: editForm.tenant_phone,
+          property_id: Number(editForm.property_id),
+          title: editForm.title,
+          description: editForm.description,
+          category: editForm.category,
+          priority: editForm.priority,
+        }),
+      })
+
+      let data: { error?: string } = {}
+      try {
+        data = await res.json()
+      } catch {
+        data = {}
+      }
+
+      if (!res.ok) {
+        setEditError(data.error || `Failed to update ticket (${res.status})`)
+        return
+      }
+
+      if (editFiles.length > 0) {
+        const uploadResult = await uploadAttachments(editingTicket.id, editFiles)
+        if (!uploadResult.ok) {
+          setEditError(uploadResult.error || 'Ticket updated, but some new files failed to upload')
+          return
+        }
+      }
+
+      setEditingTicket(null)
+      setEditFiles([])
+      await refreshMyTickets()
+    } catch {
+      setEditError('Network error — could not reach the server')
+    } finally {
+      setEditLoading(false)
     }
   }
 
@@ -478,6 +594,15 @@ export default function TenantPage() {
                     {t.attachments && t.attachments.length > 0 && (
                       <TicketAttachments attachments={t.attachments} compact />
                     )}
+                    {EDITABLE_STATUSES.has(t.status) && (
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(t)}
+                        className="mt-3 text-sm font-medium text-blue-600 hover:text-blue-700 transition"
+                      >
+                        Edit ticket
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -485,6 +610,161 @@ export default function TenantPage() {
           </div>
         )}
       </div>
+
+      {editingTicket && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+          onClick={() => setEditingTicket(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+            onClick={e => e.stopPropagation()}
+          >
+            <form onSubmit={handleEditSave} className="p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="text-xs font-mono text-slate-400">#{editingTicket.id}</span>
+                  <h2 className="text-xl font-bold text-slate-800">Edit Ticket</h2>
+                  <p className="text-sm text-slate-500">You can update open tickets before they are handled.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingTicket(null)}
+                  className="text-slate-400 hover:text-slate-600"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              {editError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {editError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Property *</label>
+                <select
+                  required
+                  value={editForm.property_id}
+                  onChange={e => setEditForm(f => ({ ...f, property_id: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  {properties.map(p => (
+                    <option key={p.id} value={p.id}>{p.name} — {p.address}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Your Name *</label>
+                  <input
+                    required
+                    type="text"
+                    value={editForm.tenant_name}
+                    onChange={e => setEditForm(f => ({ ...f, tenant_name: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Phone</label>
+                  <input
+                    type="tel"
+                    value={editForm.tenant_phone}
+                    onChange={e => setEditForm(f => ({ ...f, tenant_phone: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Category *</label>
+                <select
+                  value={editForm.category}
+                  onChange={e => setEditForm(f => ({ ...f, category: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  {CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Issue Title *</label>
+                <input
+                  required
+                  type="text"
+                  value={editForm.title}
+                  onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Description *</label>
+                <textarea
+                  required
+                  rows={4}
+                  value={editForm.description}
+                  onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">Priority</label>
+                <select
+                  value={editForm.priority}
+                  onChange={e => setEditForm(f => ({ ...f, priority: e.target.value }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  {PRIORITIES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </div>
+
+              {(editingTicket.attachments?.length ?? 0) < MAX_ATTACHMENTS_PER_TICKET && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1.5">Add Photos &amp; Videos</label>
+                  <input
+                    type="file"
+                    accept="image/*,video/*"
+                    multiple
+                    onChange={handleEditFileChange}
+                    className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  />
+                  <p className="text-xs text-slate-400 mt-1.5">
+                    {MAX_ATTACHMENTS_PER_TICKET - (editingTicket.attachments?.length ?? 0)} more file(s) allowed.
+                  </p>
+                  {editFileError && <p className="text-xs text-red-500 mt-2">{editFileError}</p>}
+                </div>
+              )}
+
+              {editingTicket.attachments && editingTicket.attachments.length > 0 && (
+                <TicketAttachments attachments={editingTicket.attachments} compact />
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTicket(null)}
+                  className="flex-1 border border-slate-300 text-slate-700 py-2.5 rounded-lg hover:bg-slate-50 transition text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={editLoading}
+                  className="flex-1 bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 disabled:opacity-60 transition text-sm font-semibold"
+                >
+                  {editLoading ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

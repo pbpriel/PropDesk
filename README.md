@@ -177,7 +177,13 @@ On Vercel, the filesystem is ephemeral — ticket data must live in a hosted dat
    - `TURSO_AUTH_TOKEN` — the token from step 3
 5. Redeploy. Tickets and properties will now survive app updates and redeploys.
 
-For persistent photo/video uploads on Vercel, also enable **Vercel Blob** storage (adds `BLOB_READ_WRITE_TOKEN` automatically).
+For persistent photo/video uploads on Vercel, enable **Vercel Blob** (required for attachments in production):
+
+1. In Vercel → **prop-desk** → **Storage** → **Create Database** → **Blob**.
+2. Connect the Blob store to the project. Vercel adds `BLOB_READ_WRITE_TOKEN` automatically.
+3. Redeploy. New uploads are stored on Vercel Blob and served via public URLs.
+
+> **Attachments show "File not found"?** Blob is not enabled, or files were uploaded before Blob was configured. Enable Blob, redeploy, and re-upload attachments — files in `/tmp` on Vercel are not kept between requests.
 
 Tables:
 

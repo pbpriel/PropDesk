@@ -8,7 +8,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "check:middleware": "bash scripts/check-middleware.sh",
+    "test:smoke": "bash scripts/smoke-test.sh"
   },
   "dependencies": {
     "@libsql/client": "^0.14.0",

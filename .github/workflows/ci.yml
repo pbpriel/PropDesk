@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -25,5 +25,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify middleware placement
+        run: bash scripts/check-middleware.sh
+
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Build
-        run: npm run build
+        run: npm run build 2>&1 | tee build.log
+
+      - name: Verify middleware bundled
+        run: grep -q "Middleware" build.log
+
+      - name: Smoke test
+        env:
+          ADMIN_PASSWORD: ci-test-password
+          JWT_SECRET: ci-test-jwt-secret-for-smoke-tests-only
+        run: |
+          npm run start &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID" EXIT
+          BASE_URL=http://localhost:3000 ADMIN_PASSWORD=ci-test-password bash scripts/smoke-test.sh

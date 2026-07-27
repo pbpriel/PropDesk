@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { execute, queryAll } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
+import { apiErrorFromUnknown } from '@/lib/api-error'
+
+export const dynamic = 'force-dynamic'
 
 async function isAuthenticated() {
   const token = cookies().get('admin_token')?.value
@@ -9,8 +12,12 @@ async function isAuthenticated() {
 }
 
 export async function GET() {
-  const properties = await queryAll('SELECT * FROM properties ORDER BY name')
-  return NextResponse.json(properties)
+  try {
+    const properties = await queryAll('SELECT * FROM properties ORDER BY name')
+    return NextResponse.json(properties)
+  } catch (error) {
+    return apiErrorFromUnknown(error, 'Failed to load properties')
+  }
 }
 
 export async function POST(request: NextRequest) {

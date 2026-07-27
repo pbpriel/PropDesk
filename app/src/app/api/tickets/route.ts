@@ -3,6 +3,9 @@ import { execute, queryAll, queryOne } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 import { attachToTickets, getAttachmentsForTickets } from '@/lib/ticket-queries'
+import { apiErrorFromUnknown } from '@/lib/api-error'
+
+export const dynamic = 'force-dynamic'
 
 async function isAuthenticated() {
   const token = cookies().get('admin_token')?.value
@@ -10,42 +13,46 @@ async function isAuthenticated() {
 }
 
 export async function GET(request: NextRequest) {
-  const email = new URL(request.url).searchParams.get('email')
+  try {
+    const email = new URL(request.url).searchParams.get('email')
 
-  if (email) {
+    if (email) {
+      const tickets = await queryAll<{ id: number }>(`
+        SELECT t.*, p.name as property_name
+        FROM tickets t
+        LEFT JOIN properties p ON t.property_id = p.id
+        WHERE t.tenant_email = ?
+        ORDER BY t.created_at DESC
+      `, [email])
+
+      const attachmentsByTicket = await getAttachmentsForTickets(
+        tickets.map(ticket => Number(ticket.id)),
+      )
+
+      return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
+    }
+
+    if (!(await isAuthenticated())) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
     const tickets = await queryAll<{ id: number }>(`
       SELECT t.*, p.name as property_name
       FROM tickets t
       LEFT JOIN properties p ON t.property_id = p.id
-      WHERE t.tenant_email = ?
-      ORDER BY t.created_at DESC
-    `, [email])
+      ORDER BY
+        CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
+        t.created_at DESC
+    `)
 
     const attachmentsByTicket = await getAttachmentsForTickets(
       tickets.map(ticket => Number(ticket.id)),
     )
 
     return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
+  } catch (error) {
+    return apiErrorFromUnknown(error, 'Failed to load tickets')
   }
-
-  if (!(await isAuthenticated())) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
-  const tickets = await queryAll<{ id: number }>(`
-    SELECT t.*, p.name as property_name
-    FROM tickets t
-    LEFT JOIN properties p ON t.property_id = p.id
-    ORDER BY
-      CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
-      t.created_at DESC
-  `)
-
-  const attachmentsByTicket = await getAttachmentsForTickets(
-    tickets.map(ticket => Number(ticket.id)),
-  )
-
-  return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
 }
 
 export async function POST(request: NextRequest) {

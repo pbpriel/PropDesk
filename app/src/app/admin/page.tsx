@@ -54,13 +54,26 @@ export default function AdminDashboard() {
   const loadData = useCallback(async () => {
     setLoadError('')
     try {
-      const [tr, pr] = await Promise.all([fetch('/api/tickets'), fetch('/api/properties')])
+      const fetchOpts = { credentials: 'same-origin' as const, cache: 'no-store' as const }
+      const [tr, pr] = await Promise.all([
+        fetch('/api/tickets', fetchOpts),
+        fetch('/api/properties', fetchOpts),
+      ])
       if (tr.status === 401) {
         router.push('/admin/login')
         return
       }
       if (!tr.ok || !pr.ok) {
-        setLoadError('Failed to load dashboard data. Please refresh or sign in again.')
+        const errors: string[] = []
+        if (!tr.ok) {
+          const body = await tr.json().catch(() => ({}))
+          errors.push(`tickets (${tr.status}): ${body.error || 'request failed'}`)
+        }
+        if (!pr.ok) {
+          const body = await pr.json().catch(() => ({}))
+          errors.push(`properties (${pr.status}): ${body.error || 'request failed'}`)
+        }
+        setLoadError(errors.join(' · ') || 'Failed to load dashboard data.')
         return
       }
       setTickets(await tr.json())

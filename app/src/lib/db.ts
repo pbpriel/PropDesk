@@ -1,6 +1,7 @@
 import { createClient, type Client, type InValue } from '@libsql/client'
 import fs from 'fs'
 import path from 'path'
+import { jsonSafe } from '@/lib/json'
 
 declare global {
   // eslint-disable-next-line no-var
@@ -10,9 +11,24 @@ declare global {
 }
 
 function createDbClient(): Client {
-  if (process.env.TURSO_DATABASE_URL) {
+  const tursoUrl = process.env.TURSO_DATABASE_URL
+
+  if (process.env.VERCEL && !tursoUrl) {
+    throw new Error(
+      'Database not configured for Vercel. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the Vercel project environment variables.',
+    )
+  }
+
+  if (tursoUrl) {
+    const isLocalFile = tursoUrl.startsWith('file:')
+    if (!isLocalFile && !process.env.TURSO_AUTH_TOKEN) {
+      throw new Error(
+        'TURSO_AUTH_TOKEN is required for remote Turso databases.',
+      )
+    }
+
     return createClient({
-      url: process.env.TURSO_DATABASE_URL,
+      url: tursoUrl,
       authToken: process.env.TURSO_AUTH_TOKEN,
     })
   }
@@ -100,7 +116,7 @@ export async function getDb(): Promise<Client> {
 export async function queryAll<T>(sql: string, args: InValue[] = []): Promise<T[]> {
   const db = await getDb()
   const result = await db.execute({ sql, args })
-  return result.rows as T[]
+  return jsonSafe(result.rows as T[])
 }
 
 export async function queryOne<T>(sql: string, args: InValue[] = []): Promise<T | undefined> {

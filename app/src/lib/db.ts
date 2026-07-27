@@ -57,6 +57,19 @@ function initSchema(db: Database.Database) {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (property_id) REFERENCES properties(id)
     );
+
+    CREATE TABLE IF NOT EXISTS ticket_attachments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER NOT NULL,
+      filename TEXT NOT NULL,
+      storage_key TEXT NOT NULL,
+      url TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
+      size_bytes INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE
+    );
   `)
 
   const { count } = db.prepare('SELECT COUNT(*) as count FROM properties').get() as { count: number }

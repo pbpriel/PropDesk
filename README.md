@@ -171,9 +171,12 @@ PropDesk is a full-stack Next.js app (API routes + SQLite), so it needs a Node.j
 3. Add environment variables:
    - `ADMIN_PASSWORD` — admin login password
    - `JWT_SECRET` — random secret for session tokens
-4. Click **Deploy**.
+4. In Vercel project **Settings → General → Node.js Version**, choose **20.x** (required for `better-sqlite3`).
+5. Click **Deploy** (or **Redeploy** if you already imported the repo).
 
 Vercel will build and publish the app on every push to `main`. Your live URL will look like `https://propdesk.vercel.app`.
+
+> **Build failed with `better-sqlite3` / Node 24?** That means an old deploy ran before commit `22c2b96`. Redeploy the latest `main` and set Node.js to **20.x** in project settings.
 
 > **Note:** On Vercel, SQLite runs on ephemeral storage (`/tmp`). Data resets when the server cold-starts. Fine for demos; use a hosted database for production.
 

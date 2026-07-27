@@ -1,0 +1,93 @@
+import { NextRequest, NextResponse } from 'next/server'
+import getDb from '@/lib/db'
+import {
+  getMediaType,
+  isUploadFile,
+  MAX_ATTACHMENTS_PER_TICKET,
+  validateUploadFile,
+} from '@/lib/attachments'
+import { storeTicketFile } from '@/lib/storage'
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: { id: string } },
+) {
+  const ticketId = Number(params.id)
+  if (!Number.isInteger(ticketId) || ticketId <= 0) {
+    return NextResponse.json({ error: 'Invalid ticket id' }, { status: 400 })
+  }
+
+  const db = getDb()
+  const ticket = db.prepare('SELECT id FROM tickets WHERE id = ?').get(ticketId)
+  if (!ticket) {
+    return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
+  }
+
+  const existingCount = db.prepare(
+    'SELECT COUNT(*) as count FROM ticket_attachments WHERE ticket_id = ?',
+  ).get(ticketId) as { count: number }
+
+  const formData = await request.formData()
+  const files = formData.getAll('files').filter(isUploadFile)
+
+  if (files.length === 0) {
+    return NextResponse.json({ error: 'No files provided' }, { status: 400 })
+  }
+
+  if (existingCount.count + files.length > MAX_ATTACHMENTS_PER_TICKET) {
+    return NextResponse.json(
+      { error: `Each ticket can have up to ${MAX_ATTACHMENTS_PER_TICKET} attachments` },
+      { status: 400 },
+    )
+  }
+
+  const validationErrors: string[] = []
+  for (const file of files) {
+    const error = validateUploadFile(file)
+    if (error) validationErrors.push(error)
+  }
+
+  if (validationErrors.length > 0) {
+    return NextResponse.json({ error: validationErrors.join('. ') }, { status: 400 })
+  }
+
+  const insert = db.prepare(`
+    INSERT INTO ticket_attachments (
+      ticket_id, filename, storage_key, url, mime_type, media_type, size_bytes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+  `)
+
+  const saved = []
+
+  try {
+    for (const file of files) {
+      const mediaType = getMediaType(file.type)!
+      const { storageKey, url } = await storeTicketFile(ticketId, file)
+      const result = insert.run(
+        ticketId,
+        file.name,
+        storageKey,
+        url,
+        file.type,
+        mediaType,
+        file.size,
+      )
+
+      saved.push({
+        id: Number(result.lastInsertRowid),
+        ticket_id: ticketId,
+        filename: file.name,
+        storage_key: storageKey,
+        url,
+        mime_type: file.type,
+        media_type: mediaType,
+        size_bytes: file.size,
+      })
+    }
+  } catch (error) {
+    console.error('Failed to store ticket attachment:', error)
+    return NextResponse.json({ error: 'Failed to upload one or more files' }, { status: 500 })
+  }
+
+  return NextResponse.json({ attachments: saved }, { status: 201 })
+}

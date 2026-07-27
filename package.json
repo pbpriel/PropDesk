@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "npm run dev --prefix app",
+    "dev:clean": "npm run dev:clean --prefix app",
     "build": "npm run build --prefix app",
     "start": "npm run start --prefix app",
     "typecheck": "npm run typecheck --prefix app",

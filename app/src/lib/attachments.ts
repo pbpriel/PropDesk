@@ -57,7 +57,22 @@ export interface UploadFile {
   arrayBuffer(): Promise<ArrayBuffer>
 }
 
-export function isUploadFile(entry: FormDataEntryValue): entry is UploadFile {
+export function validateUploadFile(file: UploadFile): string | null {
+  const mediaType = getMediaType(file.type)
+  if (!mediaType) {
+    return `"${file.name}" is not a supported image or video format`
+  }
+
+  const maxSize = getMaxFileSize(file.type)
+  if (file.size > maxSize) {
+    const limitMb = Math.round(maxSize / (1024 * 1024))
+    return `"${file.name}" exceeds the ${limitMb} MB limit for ${mediaType}s`
+  }
+
+  return null
+}
+
+export function isUploadFile(entry: FormDataEntryValue): entry is File {
   return (
     typeof entry === 'object' &&
     entry !== null &&
@@ -67,8 +82,4 @@ export function isUploadFile(entry: FormDataEntryValue): entry is UploadFile {
     'size' in entry &&
     'type' in entry
   )
-}
-
-export function validateUploadFile(file: UploadFile): string | null {
-  return validateAttachmentFile(file as File)
 }

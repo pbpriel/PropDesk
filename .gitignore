@@ -4,3 +4,4 @@ app/.env.local
 app/data/*.db
 app/data/*.db-shm
 app/data/*.db-wal
+app/data/uploads/

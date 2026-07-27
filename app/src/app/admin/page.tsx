@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { StatusBadge, PriorityBadge } from '@/components/badges'
+import { TicketAttachments } from '@/components/TicketAttachments'
+import type { TicketAttachment } from '@/types/ticket'
 
 interface Property {
   id: number
@@ -26,6 +28,7 @@ interface Ticket {
   admin_notes: string
   created_at: string
   updated_at: string
+  attachments?: TicketAttachment[]
 }
 
 const STATUS_OPTIONS = ['open', 'in_progress', 'resolved', 'closed'] as const
@@ -257,6 +260,11 @@ export default function AdminDashboard() {
                           <span className="text-xs font-mono text-slate-400">#{t.id}</span>
                           <p className="text-sm font-semibold text-slate-800">{t.title}</p>
                           <p className="text-xs text-slate-400 capitalize">{t.category}</p>
+                          {t.attachments && t.attachments.length > 0 && (
+                            <p className="text-xs text-blue-500 mt-1">
+                              {t.attachments.length} attachment{t.attachments.length !== 1 ? 's' : ''}
+                            </p>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-sm text-slate-600">{t.property_name}</td>
                         <td className="px-4 py-3">
@@ -378,6 +386,10 @@ export default function AdminDashboard() {
               <div className="bg-slate-50 rounded-xl p-4">
                 <p className="text-sm text-slate-700 whitespace-pre-wrap">{selected.description}</p>
               </div>
+
+              {selected.attachments && selected.attachments.length > 0 && (
+                <TicketAttachments attachments={selected.attachments} />
+              )}
 
               <div className="grid grid-cols-2 gap-4 text-sm">
                 <div className="space-y-0.5">

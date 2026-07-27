@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { StatusBadge } from '@/components/badges'
+import { TicketAttachments } from '@/components/TicketAttachments'
+import type { TicketAttachment } from '@/types/ticket'
+import { formatFileSize, MAX_ATTACHMENTS_PER_TICKET, validateAttachmentFile } from '@/lib/attachments'
 
 interface Property {
   id: number
@@ -18,6 +21,7 @@ interface Ticket {
   priority: string
   category: string
   created_at: string
+  attachments?: TicketAttachment[]
 }
 
 const CATEGORIES = [
@@ -75,6 +79,9 @@ export default function TenantPage() {
   const [myTickets, setMyTickets] = useState<Ticket[]>([])
   const [trackLoading, setTrackLoading] = useState(false)
   const [trackSearched, setTrackSearched] = useState(false)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [fileError, setFileError] = useState('')
+  const [submitError, setSubmitError] = useState('')
 
   useEffect(() => {
     fetch('/api/properties')
@@ -82,20 +89,86 @@ export default function TenantPage() {
       .then(setProperties)
   }, [])
 
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? [])
+    setFileError('')
+
+    if (files.length > MAX_ATTACHMENTS_PER_TICKET) {
+      setFileError(`You can attach up to ${MAX_ATTACHMENTS_PER_TICKET} files per ticket`)
+      setSelectedFiles([])
+      e.target.value = ''
+      return
+    }
+
+    const errors = files.map(file => validateAttachmentFile(file)).filter(Boolean)
+    if (errors.length > 0) {
+      setFileError(errors.join('. '))
+      setSelectedFiles([])
+      e.target.value = ''
+      return
+    }
+
+    setSelectedFiles(files)
+  }
+
+  async function uploadAttachments(ticketId: number, files: File[]) {
+    if (files.length === 0) return true
+
+    const formData = new FormData()
+    for (const file of files) {
+      formData.append('files', file)
+    }
+
+    const res = await fetch(`/api/tickets/${ticketId}/attachments`, {
+      method: 'POST',
+      body: formData,
+    })
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      setSubmitError(data.error || 'Ticket was created, but some files failed to upload')
+      return false
+    }
+
+    return true
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setLoading(true)
+    setSubmitError('')
     try {
       const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, property_id: Number(form.property_id) }),
       })
-      const data = await res.json()
-      if (res.ok) {
-        setSubmittedId(data.id)
+
+      let data: { id?: number; error?: string } = {}
+      try {
+        data = await res.json()
+      } catch {
+        data = {}
+      }
+
+      if (!res.ok) {
+        setSubmitError(data.error || `Failed to submit ticket (${res.status})`)
+        return
+      }
+
+      if (!data.id) {
+        setSubmitError('Failed to submit ticket — no ticket id returned')
+        return
+      }
+
+      const uploadsOk = await uploadAttachments(data.id, selectedFiles)
+      setSubmittedId(data.id)
+      setSelectedFiles([])
+      if (uploadsOk || selectedFiles.length === 0) {
         setView('success')
       }
+    } catch {
+      setSubmitError('Network error — could not reach the server')
     } finally {
       setLoading(false)
     }
@@ -132,7 +205,7 @@ export default function TenantPage() {
           <p className="text-slate-400 text-sm mb-8">We&apos;ll be in touch via your email address.</p>
           <div className="flex gap-3 justify-center">
             <button
-              onClick={() => { setForm(EMPTY_FORM); setView('form') }}
+              onClick={() => { setForm(EMPTY_FORM); setSelectedFiles([]); setFileError(''); setSubmitError(''); setView('form') }}
               className="px-5 py-2.5 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 transition text-sm font-medium"
             >
               New Ticket
@@ -187,6 +260,11 @@ export default function TenantPage() {
 
         {view === 'form' && (
           <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+            {submitError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {submitError}
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Property *</label>
               <select
@@ -302,6 +380,40 @@ export default function TenantPage() {
               </div>
             </div>
 
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Photos &amp; Videos
+              </label>
+              <input
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                onChange={handleFileChange}
+                className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+              />
+              <p className="text-xs text-slate-400 mt-1.5">
+                Up to {MAX_ATTACHMENTS_PER_TICKET} files. Images up to 10 MB, videos up to 50 MB.
+              </p>
+              {fileError && (
+                <p className="text-xs text-red-500 mt-2">{fileError}</p>
+              )}
+              {selectedFiles.length > 0 && (
+                <div className="mt-3 space-y-2">
+                  {selectedFiles.map(file => (
+                    <div
+                      key={`${file.name}-${file.size}`}
+                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                    >
+                      <span className="truncate text-slate-700">{file.name}</span>
+                      <span className="text-xs text-slate-400 ml-3 shrink-0">
+                        {formatFileSize(file.size)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
               type="submit"
               disabled={loading}
@@ -363,6 +475,9 @@ export default function TenantPage() {
                       <span>·</span>
                       <span>{new Date(t.created_at).toLocaleDateString()}</span>
                     </div>
+                    {t.attachments && t.attachments.length > 0 && (
+                      <TicketAttachments attachments={t.attachments} compact />
+                    )}
                   </div>
                 ))}
               </div>

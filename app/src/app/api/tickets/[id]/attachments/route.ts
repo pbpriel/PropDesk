@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import getDb from '@/lib/db'
+import { execute, queryOne } from '@/lib/db'
 import {
   getMediaType,
   isUploadFile,
@@ -17,15 +17,15 @@ export async function POST(
     return NextResponse.json({ error: 'Invalid ticket id' }, { status: 400 })
   }
 
-  const db = getDb()
-  const ticket = db.prepare('SELECT id FROM tickets WHERE id = ?').get(ticketId)
+  const ticket = await queryOne('SELECT id FROM tickets WHERE id = ?', [ticketId])
   if (!ticket) {
     return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
   }
 
-  const existingCount = db.prepare(
+  const existingCount = await queryOne<{ count: number }>(
     'SELECT COUNT(*) as count FROM ticket_attachments WHERE ticket_id = ?',
-  ).get(ticketId) as { count: number }
+    [ticketId],
+  )
 
   const formData = await request.formData()
   const files = formData.getAll('files').filter(isUploadFile)
@@ -34,7 +34,8 @@ export async function POST(
     return NextResponse.json({ error: 'No files provided' }, { status: 400 })
   }
 
-  if (existingCount.count + files.length > MAX_ATTACHMENTS_PER_TICKET) {
+  const currentCount = Number(existingCount?.count ?? 0)
+  if (currentCount + files.length > MAX_ATTACHMENTS_PER_TICKET) {
     return NextResponse.json(
       { error: `Each ticket can have up to ${MAX_ATTACHMENTS_PER_TICKET} attachments` },
       { status: 400 },
@@ -51,19 +52,17 @@ export async function POST(
     return NextResponse.json({ error: validationErrors.join('. ') }, { status: 400 })
   }
 
-  const insert = db.prepare(`
-    INSERT INTO ticket_attachments (
-      ticket_id, filename, storage_key, url, mime_type, media_type, size_bytes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `)
-
   const saved = []
 
   try {
     for (const file of files) {
       const mediaType = getMediaType(file.type)!
       const { storageKey, url } = await storeTicketFile(ticketId, file)
-      const result = insert.run(
+      const result = await execute(`
+        INSERT INTO ticket_attachments (
+          ticket_id, filename, storage_key, url, mime_type, media_type, size_bytes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, [
         ticketId,
         file.name,
         storageKey,
@@ -71,7 +70,7 @@ export async function POST(
         file.type,
         mediaType,
         file.size,
-      )
+      ])
 
       saved.push({
         id: Number(result.lastInsertRowid),

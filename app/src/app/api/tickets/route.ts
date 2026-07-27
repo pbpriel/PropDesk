@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import getDb from '@/lib/db'
+import { execute, queryAll, queryOne } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 import { attachToTickets, getAttachmentsForTickets } from '@/lib/ticket-queries'
@@ -11,20 +11,18 @@ async function isAuthenticated() {
 
 export async function GET(request: NextRequest) {
   const email = new URL(request.url).searchParams.get('email')
-  const db = getDb()
 
   if (email) {
-    const tickets = db.prepare(`
+    const tickets = await queryAll<{ id: number }>(`
       SELECT t.*, p.name as property_name
       FROM tickets t
       LEFT JOIN properties p ON t.property_id = p.id
       WHERE t.tenant_email = ?
       ORDER BY t.created_at DESC
-    `).all(email) as Array<{ id: number }>
+    `, [email])
 
-    const attachmentsByTicket = getAttachmentsForTickets(
-      db,
-      tickets.map(ticket => ticket.id),
+    const attachmentsByTicket = await getAttachmentsForTickets(
+      tickets.map(ticket => Number(ticket.id)),
     )
 
     return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
@@ -34,18 +32,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const tickets = db.prepare(`
+  const tickets = await queryAll<{ id: number }>(`
     SELECT t.*, p.name as property_name
     FROM tickets t
     LEFT JOIN properties p ON t.property_id = p.id
     ORDER BY
       CASE t.priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 ELSE 4 END,
       t.created_at DESC
-  `).all() as Array<{ id: number }>
+  `)
 
-  const attachmentsByTicket = getAttachmentsForTickets(
-    db,
-    tickets.map(ticket => ticket.id),
+  const attachmentsByTicket = await getAttachmentsForTickets(
+    tickets.map(ticket => Number(ticket.id)),
   )
 
   return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
@@ -60,16 +57,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Required fields missing' }, { status: 400 })
     }
 
-    const db = getDb()
-    const property = db.prepare('SELECT id FROM properties WHERE id = ?').get(Number(property_id))
+    const property = await queryOne('SELECT id FROM properties WHERE id = ?', [Number(property_id)])
     if (!property) {
       return NextResponse.json({ error: 'Please select a valid property' }, { status: 400 })
     }
 
-    const result = db.prepare(`
+    const result = await execute(`
       INSERT INTO tickets (property_id, tenant_name, tenant_email, tenant_phone, title, description, category, priority)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    `, [
       Number(property_id),
       tenant_name.trim(),
       tenant_email.trim(),
@@ -78,9 +74,9 @@ export async function POST(request: NextRequest) {
       description.trim(),
       category || 'general',
       priority || 'normal',
-    )
+    ])
 
-    return NextResponse.json({ id: result.lastInsertRowid }, { status: 201 })
+    return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 })
   } catch (error) {
     console.error('Failed to create ticket:', error)
     return NextResponse.json({ error: 'Failed to submit ticket. Please try again.' }, { status: 500 })

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import getDb from '@/lib/db'
+import { execute } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 
@@ -18,11 +18,11 @@ export async function PATCH(
 
   const { status, admin_notes } = await request.json()
 
-  getDb().prepare(`
+  await execute(`
     UPDATE tickets
     SET status = ?, admin_notes = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(status, admin_notes ?? null, params.id)
+  `, [status, admin_notes ?? null, params.id])
 
   return NextResponse.json({ success: true })
 }

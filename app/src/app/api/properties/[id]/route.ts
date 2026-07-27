@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import getDb from '@/lib/db'
+import { execute } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 
@@ -16,6 +16,6 @@ export async function DELETE(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  getDb().prepare('DELETE FROM properties WHERE id = ?').run(params.id)
+  await execute('DELETE FROM properties WHERE id = ?', [params.id])
   return NextResponse.json({ success: true })
 }

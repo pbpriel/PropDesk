@@ -20,7 +20,7 @@ PropDesk is a property maintenance ticket management app. Tenants submit and tra
 - [React 18](https://react.dev/)
 - [TypeScript](https://www.typescriptlang.org/)
 - [Tailwind CSS](https://tailwindcss.com/)
-- [SQLite](https://www.sqlite.org/) via [better-sqlite3](https://github.com/WiseLibs/better-sqlite3)
+- [SQLite](https://www.sqlite.org/) via [Turso](https://turso.tech/) (production) or a local file (development)
 - [jose](https://github.com/panva/jose) for JWT-based admin auth
 
 ## Repository Structure
@@ -74,6 +74,9 @@ JWT_SECRET=your-random-secret-key
 |----------|-------------|---------|
 | `ADMIN_PASSWORD` | Password for admin login | `admin123` |
 | `JWT_SECRET` | Secret used to sign admin session tokens | `fallback-secret` |
+| `TURSO_DATABASE_URL` | Turso database URL (required on Vercel) | local file in `app/data/` |
+| `TURSO_AUTH_TOKEN` | Turso auth token (required on Vercel) | — |
+| `BLOB_READ_WRITE_TOKEN` | Vercel Blob token for persistent file uploads | local disk in `app/data/uploads/` |
 
 Change both defaults before deploying to production.
 
@@ -151,7 +154,32 @@ app/src/
 
 ## Database
 
-SQLite data is stored in `app/data/propdesk.db`. The schema is created automatically on first access. Tables:
+Locally, SQLite data is stored in `app/data/propdesk.db` and persists across restarts.
+
+On Vercel, the filesystem is ephemeral — ticket data must live in a hosted database. PropDesk uses [Turso](https://turso.tech/) (SQLite-compatible, free tier available).
+
+### Set up Turso for production
+
+1. Create a free account at [turso.tech](https://turso.tech/).
+2. Install the CLI and create a database:
+   ```bash
+   curl -sSfL https://get.tur.so/install.sh | bash
+   turso auth login
+   turso db create propdesk
+   ```
+3. Get your credentials:
+   ```bash
+   turso db show propdesk --url
+   turso db tokens create propdesk
+   ```
+4. In Vercel → **prop-desk** → **Settings** → **Environment Variables**, add:
+   - `TURSO_DATABASE_URL` — the `libsql://...` URL from step 3
+   - `TURSO_AUTH_TOKEN` — the token from step 3
+5. Redeploy. Tickets and properties will now survive app updates and redeploys.
+
+For persistent photo/video uploads on Vercel, also enable **Vercel Blob** storage (adds `BLOB_READ_WRITE_TOKEN` automatically).
+
+Tables:
 
 - **properties** — managed buildings / complexes
 - **tickets** — maintenance requests linked to a property
@@ -171,14 +199,14 @@ PropDesk is a full-stack Next.js app (API routes + SQLite), so it needs a Node.j
 3. Add environment variables:
    - `ADMIN_PASSWORD` — admin login password
    - `JWT_SECRET` — random secret for session tokens
-4. In Vercel project **Settings → General → Node.js Version**, choose **20.x** (required for `better-sqlite3`).
+   - `TURSO_DATABASE_URL` — from [Turso setup](#set-up-turso-for-production)
+   - `TURSO_AUTH_TOKEN` — from [Turso setup](#set-up-turso-for-production)
+4. In Vercel project **Settings → General → Node.js Version**, choose **20.x**.
 5. Click **Deploy** (or **Redeploy** if you already imported the repo).
 
-Vercel will build and publish the app on every push to `main`. Your live URL will look like `https://propdesk.vercel.app`.
+Vercel will build and publish the app on every push to `main`.
 
-> **Build failed with `better-sqlite3` / Node 24?** That means an old deploy ran before commit `22c2b96`. Redeploy the latest `main` and set Node.js to **20.x** in project settings.
-
-> **Note:** On Vercel, SQLite runs on ephemeral storage (`/tmp`). Data resets when the server cold-starts. Fine for demos; use a hosted database for production.
+> **Data disappearing after deploy?** You need Turso configured — see [Set up Turso for production](#set-up-turso-for-production). Without it, Vercel has no persistent disk for SQLite.
 
 ### Option 2: GitHub Actions deploy
 

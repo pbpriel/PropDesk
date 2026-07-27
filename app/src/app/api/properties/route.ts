@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import getDb from '@/lib/db'
+import { execute, queryAll } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 
@@ -9,8 +9,7 @@ async function isAuthenticated() {
 }
 
 export async function GET() {
-  const db = getDb()
-  const properties = db.prepare('SELECT * FROM properties ORDER BY name').all()
+  const properties = await queryAll('SELECT * FROM properties ORDER BY name')
   return NextResponse.json(properties)
 }
 
@@ -24,7 +23,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Name and address are required' }, { status: 400 })
   }
 
-  const db = getDb()
-  const result = db.prepare('INSERT INTO properties (name, address) VALUES (?, ?)').run(name.trim(), address.trim())
-  return NextResponse.json({ id: result.lastInsertRowid }, { status: 201 })
+  const result = await execute(
+    'INSERT INTO properties (name, address) VALUES (?, ?)',
+    [name.trim(), address.trim()],
+  )
+
+  return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 })
 }

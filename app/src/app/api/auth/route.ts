@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createToken } from '@/lib/auth'
+import { createToken, getAdminPassword, getJwtSecret } from '@/lib/auth'
+import { safeEqual } from '@/lib/access-code'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
-  const { password } = await request.json()
-  const adminPassword = process.env.ADMIN_PASSWORD || 'admin123'
+  const adminPassword = getAdminPassword()
+  if (!adminPassword || !getJwtSecret()) {
+    console.error('Admin login is disabled: set ADMIN_PASSWORD and JWT_SECRET.')
+    return NextResponse.json({ error: 'Admin login is not configured' }, { status: 503 })
+  }
 
-  if (password !== adminPassword) {
+  const body = await request.json().catch(() => ({}))
+  const password = typeof body.password === 'string' ? body.password : ''
+
+  if (!password || !safeEqual(password, adminPassword)) {
     return NextResponse.json({ error: 'Invalid password' }, { status: 401 })
   }
 

@@ -6,7 +6,7 @@ PropDesk is a property maintenance ticket management app. Tenants submit and tra
 
 **Tenant portal** (`/tenant`)
 - Submit maintenance tickets with category, priority, and property selection
-- Track ticket status by email address
+- Get a private ticket code on submission; track and edit tickets with that code (codes are remembered on the device)
 
 **Admin dashboard** (`/admin`)
 - View and filter tickets by status, property, priority, and search
@@ -72,13 +72,13 @@ JWT_SECRET=your-random-secret-key
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ADMIN_PASSWORD` | Password for admin login | `admin123` |
-| `JWT_SECRET` | Secret used to sign admin session tokens | `fallback-secret` |
+| `ADMIN_PASSWORD` | Password for admin login | **Required in production** (local dev only: `admin123`) |
+| `JWT_SECRET` | Secret used to sign admin session tokens | **Required in production** (local dev only: a dev secret) |
 | `TURSO_DATABASE_URL` | Turso database URL (required on Vercel) | local file in `app/data/` |
 | `TURSO_AUTH_TOKEN` | Turso auth token (required on Vercel) | — |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob token for persistent file uploads | local disk in `app/data/uploads/` |
 
-Change both defaults before deploying to production.
+In production there are no defaults: if `ADMIN_PASSWORD` or `JWT_SECRET` is missing, admin login is disabled (HTTP 503) rather than falling back to a known password.
 
 ### Run locally
 
@@ -106,7 +106,7 @@ npm start
 
 1. Go to the tenant portal and fill out the ticket form.
 2. Select a property, describe the issue, and choose a category and priority.
-3. After submission, note the ticket ID or use **Track My Tickets** with your email to check status.
+3. After submission, keep the **ticket code** shown on screen (e.g. `K7MQ2-XR9TA`). Use **Track My Tickets** with that code to check status or edit the ticket. Only a hash of the code is stored.
 
 ### Admins
 
@@ -146,9 +146,10 @@ app/src/
 | `POST` | `/api/properties` | Admin | Create a property |
 | `DELETE` | `/api/properties/:id` | Admin | Delete a property |
 | `GET` | `/api/tickets` | Admin | List all tickets |
-| `GET` | `/api/tickets?email=` | — | List tickets for a tenant email |
-| `POST` | `/api/tickets` | — | Submit a new ticket |
-| `PATCH` | `/api/tickets/:id` | Admin | Update ticket status / notes |
+| `POST` | `/api/tickets` | — | Submit a new ticket; returns `id` and a one-time `access_code` |
+| `POST` | `/api/tickets/lookup` | Ticket code | Body `{ codes: [...] }`; returns only the tickets matching those codes |
+| `PATCH` | `/api/tickets/:id` | Admin, or tenant with `access_code` | Admin: status / notes. Tenant: edit an open ticket |
+| `POST` | `/api/tickets/:id/attachments` | Admin, or tenant with `access_code` form field | Upload photos / videos |
 | `POST` | `/api/auth` | — | Admin login |
 | `DELETE` | `/api/auth` | — | Admin logout |
 

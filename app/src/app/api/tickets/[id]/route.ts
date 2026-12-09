@@ -3,6 +3,9 @@ import { execute, queryOne } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 import { apiErrorFromUnknown } from '@/lib/api-error'
+import { accessCodeMatches } from '@/lib/access-code'
+
+const ADMIN_STATUSES = new Set(['open', 'in_progress', 'resolved', 'closed'])
 
 export const dynamic = 'force-dynamic'
 
@@ -11,12 +14,8 @@ async function isAuthenticated() {
   return token ? verifyToken(token) : false
 }
 
-function normalizeEmail(email: string) {
-  return email.trim().toLowerCase()
-}
-
 function isTenantEditBody(body: Record<string, unknown>) {
-  return typeof body.tenant_email === 'string'
+  return typeof body.access_code === 'string'
     && typeof body.title === 'string'
     && body.property_id != null
 }
@@ -33,9 +32,9 @@ export async function PATCH(
 
     const ticket = await queryOne<{
       id: number
-      tenant_email: string
       status: string
-    }>('SELECT id, tenant_email, status FROM tickets WHERE id = ?', [ticketId])
+      access_code_hash: string | null
+    }>('SELECT id, status, access_code_hash FROM tickets WHERE id = ?', [ticketId])
 
     if (!ticket) {
       return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
@@ -45,7 +44,7 @@ export async function PATCH(
 
     if (isTenantEditBody(body)) {
       const {
-        tenant_email,
+        access_code,
         tenant_name,
         tenant_phone,
         property_id,
@@ -55,12 +54,9 @@ export async function PATCH(
         priority,
       } = body
 
-      if (!tenant_email?.trim()) {
-        return NextResponse.json({ error: 'Email is required to edit a ticket' }, { status: 401 })
-      }
-
-      if (normalizeEmail(ticket.tenant_email) !== normalizeEmail(tenant_email)) {
-        return NextResponse.json({ error: 'You can only edit your own tickets' }, { status: 403 })
+      // Tenants prove ownership with the ticket's access code (not just an email address).
+      if (!accessCodeMatches(access_code, ticket.access_code_hash)) {
+        return NextResponse.json({ error: 'The ticket code is not valid for this ticket' }, { status: 403 })
       }
 
       if (ticket.status !== 'open') {
@@ -103,8 +99,8 @@ export async function PATCH(
     }
 
     const { status, admin_notes } = body
-    if (!status) {
-      return NextResponse.json({ error: 'Status is required' }, { status: 400 })
+    if (typeof status !== 'string' || !ADMIN_STATUSES.has(status)) {
+      return NextResponse.json({ error: 'A valid status is required' }, { status: 400 })
     }
 
     await execute(`

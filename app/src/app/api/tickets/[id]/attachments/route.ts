@@ -7,6 +7,14 @@ import {
   validateUploadFile,
 } from '@/lib/attachments'
 import { storeTicketFile } from '@/lib/storage'
+import { cookies } from 'next/headers'
+import { verifyToken } from '@/lib/auth'
+import { accessCodeMatches } from '@/lib/access-code'
+
+async function isAdmin() {
+  const token = cookies().get('admin_token')?.value
+  return token ? verifyToken(token) : false
+}
 
 export async function POST(
   request: NextRequest,
@@ -17,7 +25,10 @@ export async function POST(
     return NextResponse.json({ error: 'Invalid ticket id' }, { status: 400 })
   }
 
-  const ticket = await queryOne('SELECT id FROM tickets WHERE id = ?', [ticketId])
+  const ticket = await queryOne<{ id: number; access_code_hash: string | null }>(
+    'SELECT id, access_code_hash FROM tickets WHERE id = ?',
+    [ticketId],
+  )
   if (!ticket) {
     return NextResponse.json({ error: 'Ticket not found' }, { status: 404 })
   }
@@ -28,6 +39,12 @@ export async function POST(
   )
 
   const formData = await request.formData()
+
+  // Only the admin or the tenant holding this ticket's code may add files.
+  if (!(await isAdmin()) && !accessCodeMatches(formData.get('access_code'), ticket.access_code_hash)) {
+    return NextResponse.json({ error: 'Not allowed to add files to this ticket' }, { status: 403 })
+  }
+
   const files = formData.getAll('files').filter(isUploadFile)
 
   if (files.length === 0) {

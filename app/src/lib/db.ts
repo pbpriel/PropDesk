@@ -87,6 +87,16 @@ async function initSchema(db: Client) {
     },
   ], 'write')
 
+  // Migration: per-ticket access code (only its SHA-256 hash is stored).
+  const ticketColumns = await db.execute('PRAGMA table_info(tickets)')
+  const hasAccessCode = ticketColumns.rows.some(row => row.name === 'access_code_hash')
+  if (!hasAccessCode) {
+    await db.execute('ALTER TABLE tickets ADD COLUMN access_code_hash TEXT')
+  }
+  await db.execute(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_access_code_hash ON tickets(access_code_hash)',
+  )
+
   const countResult = await db.execute('SELECT COUNT(*) as count FROM properties')
   const count = Number(countResult.rows[0]?.count ?? 0)
 

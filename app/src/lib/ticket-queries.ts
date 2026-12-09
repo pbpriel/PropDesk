@@ -39,3 +39,10 @@ export function attachToTickets<T extends { id: number }>(
     attachments: attachmentsByTicket.get(Number(ticket.id)) ?? [],
   }))
 }
+
+/** Remove fields that must never leave the server (e.g. the access-code hash). */
+export function stripPrivateFields<T extends Record<string, unknown>>(ticket: T): Omit<T, 'access_code_hash'> {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { access_code_hash, ...rest } = ticket
+  return rest
+}

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:3000}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-admin123}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:?Set ADMIN_PASSWORD for the smoke test}"
 COOKIE_JAR="$(mktemp)"
 trap 'rm -f "$COOKIE_JAR"' EXIT
 
@@ -56,6 +56,67 @@ fi
 status="$(curl -s -b "$COOKIE_JAR" -o /dev/null -w "%{http_code}" "$BASE_URL/api/tickets")"
 if [[ "$status" != "200" ]]; then
   echo "Expected GET /api/tickets (authenticated) -> 200, got $status"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/tickets?email=tenant@example.com")"
+if [[ "$status" != "401" ]]; then
+  echo "Expected GET /api/tickets?email= (no auth) -> 401, got $status"
+  exit 1
+fi
+
+property_id="$(curl -s "$BASE_URL/api/properties" | sed -n 's/^\[{"id":\([0-9]*\).*/\1/p')"
+create_body="$(curl -s -X POST "$BASE_URL/api/tickets" \
+  -H "Content-Type: application/json" \
+  -d "{\"property_id\":${property_id:-1},\"tenant_name\":\"Smoke Test\",\"tenant_email\":\"smoke@example.com\",\"title\":\"Smoke test ticket\",\"description\":\"Created by CI\"}")"
+ticket_id="$(echo "$create_body" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')"
+access_code="$(echo "$create_body" | sed -n 's/.*"access_code":"\([A-Z0-9-]*\)".*/\1/p')"
+if [[ -z "$ticket_id" || -z "$access_code" ]]; then
+  echo "Expected POST /api/tickets to return id and access_code, got: $create_body"
+  exit 1
+fi
+
+found="$(curl -s -X POST "$BASE_URL/api/tickets/lookup" -H "Content-Type: application/json" \
+  -d "{\"codes\":[\"$access_code\"]}")"
+if [[ "$found" != *"\"id\":$ticket_id"* || "$found" == *"access_code_hash"* ]]; then
+  echo "Expected lookup with the ticket code to return ticket $ticket_id without its hash, got: $found"
+  exit 1
+fi
+
+found="$(curl -s -X POST "$BASE_URL/api/tickets/lookup" -H "Content-Type: application/json" \
+  -d '{"codes":["AAAAA-AAAAA"]}')"
+if [[ "$found" != "[]" ]]; then
+  echo "Expected lookup with a wrong code to return [], got: $found"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE_URL/api/tickets/$ticket_id" \
+  -H "Content-Type: application/json" \
+  -d "{\"access_code\":\"AAAAA-AAAAA\",\"property_id\":${property_id:-1},\"tenant_name\":\"X\",\"title\":\"X\",\"description\":\"X\"}")"
+if [[ "$status" != "403" ]]; then
+  echo "Expected tenant edit with a wrong code -> 403, got $status"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" -X PATCH "$BASE_URL/api/tickets/$ticket_id" \
+  -H "Content-Type: application/json" \
+  -d "{\"access_code\":\"$access_code\",\"property_id\":${property_id:-1},\"tenant_name\":\"Smoke Test\",\"title\":\"Smoke test ticket (edited)\",\"description\":\"Created by CI\"}")"
+if [[ "$status" != "200" ]]; then
+  echo "Expected tenant edit with the right code -> 200, got $status"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/tickets/$ticket_id/attachments" \
+  -F "files=@/dev/null;type=image/png;filename=x.png")"
+if [[ "$status" != "403" ]]; then
+  echo "Expected attachment upload without a code -> 403, got $status"
+  exit 1
+fi
+
+status="$(curl -s -b "$COOKIE_JAR" -o /dev/null -w "%{http_code}" -X PATCH "$BASE_URL/api/tickets/$ticket_id" \
+  -H "Content-Type: application/json" -d '{"status":"not-a-status"}')"
+if [[ "$status" != "400" ]]; then
+  echo "Expected admin update with an invalid status -> 400, got $status"
   exit 1
 fi
 

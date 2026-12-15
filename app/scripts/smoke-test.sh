@@ -120,4 +120,55 @@ if [[ "$status" != "400" ]]; then
   exit 1
 fi
 
+# --- Ticket files are served only through signed, expiring app links ---
+png="$(mktemp --suffix=.png)"
+printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82' > "$png"
+upload="$(curl -s -X POST "$BASE_URL/api/tickets/$ticket_id/attachments" \
+  -F "access_code=$access_code" -F "files=@$png;type=image/png;filename=pixel.png")"
+rm -f "$png"
+file_url="$(echo "$upload" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p')"
+if [[ "$file_url" != /api/uploads/tickets/*\?t=* ]]; then
+  echo "Expected upload to return a signed /api/uploads link, got: $upload"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL$file_url")"
+if [[ "$status" != "200" ]]; then
+  echo "Expected file with its signed link -> 200, got $status"
+  exit 1
+fi
+
+bare_url="${file_url%%\?*}"
+status="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL$bare_url")"
+if [[ "$status" != "403" ]]; then
+  echo "Expected file without a signed link -> 403, got $status"
+  exit 1
+fi
+
+status="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL$bare_url?t=not-a-token")"
+if [[ "$status" != "403" ]]; then
+  echo "Expected file with a forged link -> 403, got $status"
+  exit 1
+fi
+
+token="${file_url#*\?t=}"
+status="$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/uploads/tickets/$ticket_id/other.png?t=$token")"
+if [[ "$status" != "403" ]]; then
+  echo "Expected a link signed for one file to be refused for another -> 403, got $status"
+  exit 1
+fi
+
+status="$(curl -s -b "$COOKIE_JAR" -o /dev/null -w "%{http_code}" "$BASE_URL$bare_url")"
+if [[ "$status" != "200" ]]; then
+  echo "Expected signed-in admin to open the file -> 200, got $status"
+  exit 1
+fi
+
+found="$(curl -s -X POST "$BASE_URL/api/tickets/lookup" -H "Content-Type: application/json" \
+  -d "{\"codes\":[\"$access_code\"]}")"
+if [[ "$found" != *'"url":"/api/uploads/tickets/'*'?t='* || "$found" == *"blob.vercel-storage.com"* ]]; then
+  echo "Expected lookup to return only signed app links for files, got: $found"
+  exit 1
+fi
+
 echo "Smoke tests passed"

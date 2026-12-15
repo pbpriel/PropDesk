@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { head, put } from '@vercel/blob'
+import { get, put } from '@vercel/blob'
 
 const MIME_BY_EXT: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -61,37 +61,48 @@ function readLocalFile(storageKey: string): { buffer: Buffer; mimeType: string }
   }
 }
 
-async function readBlobUrl(storageKey: string): Promise<string | null> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN || !isValidStorageKey(storageKey)) {
-    return null
-  }
+/** Vercel Blob is used when a store is connected (token or store id). */
+function blobConfigured(): boolean {
+  return Boolean(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)
+}
 
-  try {
-    const blob = await head(storageKey, {
-      token: process.env.BLOB_READ_WRITE_TOKEN,
-    })
-    return blob.url
-  } catch {
-    return null
-  }
+/**
+ * Access mode of the connected Blob store. A store's mode is fixed when it is
+ * created on Vercel; set BLOB_ACCESS=private once a private store is connected.
+ */
+function blobAccess(): 'public' | 'private' {
+  return process.env.BLOB_ACCESS === 'private' ? 'private' : 'public'
 }
 
 export type StoredFileResult =
   | { kind: 'file'; buffer: Buffer; mimeType: string }
-  | { kind: 'redirect'; url: string }
+  | { kind: 'stream'; stream: ReadableStream<Uint8Array>; mimeType: string; size: number | null }
 
+/**
+ * Read a stored file for the app to stream back itself. The browser never
+ * receives the storage address, so it can't be copied and shared.
+ */
 export async function resolveStoredFile(storageKey: string): Promise<StoredFileResult | null> {
   const local = readLocalFile(storageKey)
   if (local) {
     return { kind: 'file', buffer: local.buffer, mimeType: local.mimeType }
   }
 
-  const blobUrl = await readBlobUrl(storageKey)
-  if (blobUrl) {
-    return { kind: 'redirect', url: blobUrl }
-  }
+  if (!blobConfigured() || !isValidStorageKey(storageKey)) return null
 
-  return null
+  try {
+    const result = await get(storageKey, { access: blobAccess() })
+    if (!result || result.statusCode !== 200 || !result.stream) return null
+    const ext = path.extname(storageKey).toLowerCase()
+    return {
+      kind: 'stream',
+      stream: result.stream,
+      mimeType: result.blob.contentType || MIME_BY_EXT[ext] || 'application/octet-stream',
+      size: result.blob.size ?? null,
+    }
+  } catch {
+    return null
+  }
 }
 
 /** @deprecated Use resolveStoredFile instead */
@@ -103,7 +114,7 @@ export async function storeTicketFile(
   ticketId: number,
   file: { name: string; type: string; arrayBuffer(): Promise<ArrayBuffer> },
 ): Promise<{ storageKey: string; url: string }> {
-  if (process.env.VERCEL && !process.env.BLOB_READ_WRITE_TOKEN) {
+  if (process.env.VERCEL && !blobConfigured()) {
     throw new Error(
       'File uploads on Vercel require BLOB_READ_WRITE_TOKEN. Enable Vercel Blob in the project settings and redeploy.',
     )
@@ -113,13 +124,13 @@ export async function storeTicketFile(
   const storageKey = `tickets/${ticketId}/${crypto.randomUUID()}${ext}`
   const buffer = Buffer.from(await file.arrayBuffer())
 
-  if (process.env.BLOB_READ_WRITE_TOKEN) {
-    const blob = await put(storageKey, buffer, {
-      access: 'public',
+  if (blobConfigured()) {
+    await put(storageKey, buffer, {
+      access: blobAccess(),
       contentType: file.type,
-      token: process.env.BLOB_READ_WRITE_TOKEN,
     })
-    return { storageKey, url: blob.url }
+    // Stored address stays on the server; clients always get /api/uploads links.
+    return { storageKey, url: `/api/uploads/${storageKey}` }
   }
 
   const uploadsDir = getUploadsDir()

@@ -31,6 +31,41 @@ interface Ticket {
 
 const EDITABLE_STATUSES = new Set(['open'])
 
+// Ticket codes are remembered on this device so tenants don't have to retype them.
+const CODES_STORAGE_KEY = 'propdesk_ticket_codes'
+
+interface SavedCode {
+  id: number
+  code: string
+}
+
+function loadSavedCodes(): SavedCode[] {
+  try {
+    const raw = window.localStorage.getItem(CODES_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? parsed.filter((c): c is SavedCode => typeof c?.id === 'number' && typeof c?.code === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
+
+function saveCodes(codes: SavedCode[]) {
+  try {
+    window.localStorage.setItem(CODES_STORAGE_KEY, JSON.stringify(codes))
+  } catch {
+    // Storage unavailable (private mode etc.) — codes just won't be remembered.
+  }
+}
+
+function rememberCode(id: number, code: string): SavedCode[] {
+  const codes = loadSavedCodes().filter(c => c.id !== id)
+  codes.unshift({ id, code })
+  saveCodes(codes)
+  return codes
+}
+
 const CATEGORIES = [
   { value: 'plumbing', label: 'Plumbing' },
   { value: 'electrical', label: 'Electrical' },
@@ -80,9 +115,12 @@ export default function TenantPage() {
   const [properties, setProperties] = useState<Property[]>([])
   const [loading, setLoading] = useState(false)
   const [submittedId, setSubmittedId] = useState<number | null>(null)
+  const [submittedCode, setSubmittedCode] = useState('')
   const [form, setForm] = useState(EMPTY_FORM)
 
-  const [trackEmail, setTrackEmail] = useState('')
+  const [trackCode, setTrackCode] = useState('')
+  const [savedCodes, setSavedCodes] = useState<SavedCode[]>([])
+  const [trackError, setTrackError] = useState('')
   const [myTickets, setMyTickets] = useState<Ticket[]>([])
   const [trackLoading, setTrackLoading] = useState(false)
   const [trackSearched, setTrackSearched] = useState(false)
@@ -95,6 +133,17 @@ export default function TenantPage() {
   const [editError, setEditError] = useState('')
   const [editFiles, setEditFiles] = useState<File[]>([])
   const [editFileError, setEditFileError] = useState('')
+
+  useEffect(() => {
+    setSavedCodes(loadSavedCodes())
+  }, [])
+
+  useEffect(() => {
+    if (view === 'track') {
+      void lookupTickets(loadSavedCodes())
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view])
 
   useEffect(() => {
     fetch('/api/properties')
@@ -124,10 +173,15 @@ export default function TenantPage() {
     setSelectedFiles(files)
   }
 
-  async function uploadAttachments(ticketId: number, files: File[]) {
+  function codeFor(ticketId: number): string {
+    return savedCodes.find(c => c.id === ticketId)?.code ?? loadSavedCodes().find(c => c.id === ticketId)?.code ?? ''
+  }
+
+  async function uploadAttachments(ticketId: number, files: File[], accessCode: string) {
     if (files.length === 0) return { ok: true as const }
 
     const formData = new FormData()
+    formData.append('access_code', accessCode)
     for (const file of files) {
       formData.append('files', file)
     }
@@ -148,13 +202,26 @@ export default function TenantPage() {
     return { ok: true as const }
   }
 
-  async function refreshMyTickets() {
-    if (!trackEmail.trim()) return
-    const res = await fetch(`/api/tickets?email=${encodeURIComponent(trackEmail)}`)
-    if (res.ok) {
-      setMyTickets(await res.json())
-      setTrackSearched(true)
+  async function lookupTickets(codes: SavedCode[], extraCode?: string) {
+    const list = codes.map(c => c.code)
+    if (extraCode) list.push(extraCode)
+    if (list.length === 0) {
+      setMyTickets([])
+      return [] as Ticket[]
     }
+    const res = await fetch('/api/tickets/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codes: list }),
+    })
+    if (!res.ok) return [] as Ticket[]
+    const tickets: Ticket[] = await res.json()
+    setMyTickets(tickets)
+    return tickets
+  }
+
+  async function refreshMyTickets() {
+    await lookupTickets(loadSavedCodes())
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -168,7 +235,7 @@ export default function TenantPage() {
         body: JSON.stringify({ ...form, property_id: Number(form.property_id) }),
       })
 
-      let data: { id?: number; error?: string } = {}
+      let data: { id?: number; access_code?: string; error?: string } = {}
       try {
         data = await res.json()
       } catch {
@@ -180,13 +247,15 @@ export default function TenantPage() {
         return
       }
 
-      if (!data.id) {
+      if (!data.id || !data.access_code) {
         setSubmitError('Failed to submit ticket — no ticket id returned')
         return
       }
 
-      const uploadResult = await uploadAttachments(data.id, selectedFiles)
+      setSavedCodes(rememberCode(data.id, data.access_code))
+      const uploadResult = await uploadAttachments(data.id, selectedFiles, data.access_code)
       setSubmittedId(data.id)
+      setSubmittedCode(data.access_code)
       setSelectedFiles([])
       if (uploadResult.ok || selectedFiles.length === 0) {
         setView('success')
@@ -204,8 +273,18 @@ export default function TenantPage() {
     e.preventDefault()
     setTrackLoading(true)
     setTrackSearched(false)
+    setTrackError('')
     try {
-      await refreshMyTickets()
+      const before = new Set(myTickets.map(t => t.id))
+      const tickets = await lookupTickets(loadSavedCodes(), trackCode)
+      const found = tickets.find(t => !before.has(t.id))
+      if (found) {
+        setSavedCodes(rememberCode(found.id, trackCode.trim().toUpperCase()))
+        setTrackCode('')
+      } else if (trackCode.trim()) {
+        setTrackError('No ticket matches that code. Check it and try again.')
+      }
+      setTrackSearched(true)
     } finally {
       setTrackLoading(false)
     }
@@ -216,7 +295,7 @@ export default function TenantPage() {
     setEditForm({
       property_id: String(ticket.property_id),
       tenant_name: ticket.tenant_name,
-      tenant_email: trackEmail,
+      tenant_email: ticket.tenant_email,
       tenant_phone: ticket.tenant_phone ?? '',
       title: ticket.title,
       description: ticket.description,
@@ -264,7 +343,7 @@ export default function TenantPage() {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          tenant_email: trackEmail,
+          access_code: codeFor(editingTicket.id),
           tenant_name: editForm.tenant_name,
           tenant_phone: editForm.tenant_phone,
           property_id: Number(editForm.property_id),
@@ -288,7 +367,7 @@ export default function TenantPage() {
       }
 
       if (editFiles.length > 0) {
-        const uploadResult = await uploadAttachments(editingTicket.id, editFiles)
+        const uploadResult = await uploadAttachments(editingTicket.id, editFiles, codeFor(editingTicket.id))
         if (!uploadResult.ok) {
           setEditError(uploadResult.error || 'Ticket updated, but some new files failed to upload')
           return
@@ -318,6 +397,13 @@ export default function TenantPage() {
           <p className="text-slate-500 mb-1">
             Ticket <span className="font-mono font-semibold text-slate-700">#{submittedId}</span> has been received.
           </p>
+          <div className="my-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3">
+            <p className="text-xs font-medium text-blue-700 mb-1">Your ticket code</p>
+            <p className="font-mono text-2xl font-bold tracking-widest text-blue-900">{submittedCode}</p>
+            <p className="text-xs text-blue-700 mt-1">
+              Keep this code. You need it to track or edit this ticket on another device.
+            </p>
+          </div>
           <p className="text-slate-400 text-sm mb-8">We&apos;ll be in touch via your email address.</p>
           <div className="flex gap-3 justify-center">
             <button
@@ -327,7 +413,7 @@ export default function TenantPage() {
               New Ticket
             </button>
             <button
-              onClick={() => { setTrackEmail(form.tenant_email); setView('track') }}
+              onClick={() => setView('track')}
               className="px-5 py-2.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition text-sm font-medium"
             >
               Track My Tickets
@@ -427,7 +513,7 @@ export default function TenantPage() {
                 type="email"
                 value={form.tenant_email}
                 onChange={e => setForm(f => ({ ...f, tenant_email: e.target.value }))}
-                placeholder="you@example.com"
+                placeholder="e.g. K7MQ2-XR9TA"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -544,14 +630,19 @@ export default function TenantPage() {
           <div className="space-y-5">
             <form onSubmit={handleTrack} className="bg-white rounded-2xl border border-slate-200 p-6">
               <label className="block text-sm font-medium text-slate-700 mb-1.5">
-                Enter your email to find your tickets
+                Enter a ticket code to find your ticket
               </label>
+              <p className="text-xs text-slate-400 mb-3">
+                Tickets you submitted on this device appear below automatically.
+              </p>
               <div className="flex gap-3">
                 <input
                   required
-                  type="email"
-                  value={trackEmail}
-                  onChange={e => setTrackEmail(e.target.value)}
+                  type="text"
+                  autoCapitalize="characters"
+                  autoComplete="off"
+                  value={trackCode}
+                  onChange={e => { setTrackCode(e.target.value); setTrackError('') }}
                   placeholder="you@example.com"
                   className="flex-1 border border-slate-300 rounded-lg px-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
@@ -563,11 +654,12 @@ export default function TenantPage() {
                   {trackLoading ? 'Searching...' : 'Search'}
                 </button>
               </div>
+              {trackError && <p className="text-sm text-red-600 mt-2">{trackError}</p>}
             </form>
 
             {trackSearched && myTickets.length === 0 && (
               <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">
-                No tickets found for <span className="font-mono text-slate-500">{trackEmail}</span>
+                No tickets yet on this device. Enter a ticket code above.
               </div>
             )}
 

@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { execute, queryAll, queryOne } from '@/lib/db'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
-import { attachToTickets, getAttachmentsForTickets } from '@/lib/ticket-queries'
+import { attachToTickets, getAttachmentsForTickets, stripPrivateFields } from '@/lib/ticket-queries'
 import { apiErrorFromUnknown } from '@/lib/api-error'
+import { generateAccessCode, hashAccessCode } from '@/lib/access-code'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,31 +13,14 @@ async function isAuthenticated() {
   return token ? verifyToken(token) : false
 }
 
-export async function GET(request: NextRequest) {
+// Admin only. Tenants look up their own tickets with POST /api/tickets/lookup and their ticket codes.
+export async function GET() {
   try {
-    const email = new URL(request.url).searchParams.get('email')
-
-    if (email) {
-      const tickets = await queryAll<{ id: number }>(`
-        SELECT t.*, p.name as property_name
-        FROM tickets t
-        LEFT JOIN properties p ON t.property_id = p.id
-        WHERE t.tenant_email = ?
-        ORDER BY t.created_at DESC
-      `, [email])
-
-      const attachmentsByTicket = await getAttachmentsForTickets(
-        tickets.map(ticket => Number(ticket.id)),
-      )
-
-      return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
-    }
-
     if (!(await isAuthenticated())) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const tickets = await queryAll<{ id: number }>(`
+    const tickets = await queryAll<{ id: number; access_code_hash?: string | null }>(`
       SELECT t.*, p.name as property_name
       FROM tickets t
       LEFT JOIN properties p ON t.property_id = p.id
@@ -49,7 +33,7 @@ export async function GET(request: NextRequest) {
       tickets.map(ticket => Number(ticket.id)),
     )
 
-    return NextResponse.json(attachToTickets(tickets, attachmentsByTicket))
+    return NextResponse.json(attachToTickets(tickets.map(stripPrivateFields), attachmentsByTicket))
   } catch (error) {
     return apiErrorFromUnknown(error, 'Failed to load tickets')
   }
@@ -69,9 +53,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Please select a valid property' }, { status: 400 })
     }
 
+    const accessCode = generateAccessCode()
+
     const result = await execute(`
-      INSERT INTO tickets (property_id, tenant_name, tenant_email, tenant_phone, title, description, category, priority)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tickets (property_id, tenant_name, tenant_email, tenant_phone, title, description, category, priority, access_code_hash)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       Number(property_id),
       tenant_name.trim(),
@@ -81,9 +67,11 @@ export async function POST(request: NextRequest) {
       description.trim(),
       category || 'general',
       priority || 'normal',
+      hashAccessCode(accessCode),
     ])
 
-    return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 })
+    // The code is returned once, here, and never stored in plain text.
+    return NextResponse.json({ id: Number(result.lastInsertRowid), access_code: accessCode }, { status: 201 })
   } catch (error) {
     console.error('Failed to create ticket:', error)
     return NextResponse.json({ error: 'Failed to submit ticket. Please try again.' }, { status: 500 })

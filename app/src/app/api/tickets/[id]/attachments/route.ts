@@ -7,6 +7,7 @@ import {
   validateUploadFile,
 } from '@/lib/attachments'
 import { storeTicketFile } from '@/lib/storage'
+import { withSignedUrls } from '@/lib/file-access'
 import { cookies } from 'next/headers'
 import { verifyToken } from '@/lib/auth'
 import { accessCodeMatches } from '@/lib/access-code'
@@ -105,5 +106,5 @@ export async function POST(
     return NextResponse.json({ error: 'Failed to upload one or more files' }, { status: 500 })
   }
 
-  return NextResponse.json({ attachments: saved }, { status: 201 })
+  return NextResponse.json({ attachments: await withSignedUrls(saved) }, { status: 201 })
 }

@@ -1,5 +1,6 @@
 import type { TicketAttachment } from '@/types/ticket'
 import { queryAll } from '@/lib/db'
+import { withSignedUrls } from '@/lib/file-access'
 
 export async function getAttachmentsForTickets(
   ticketIds: number[],
@@ -25,6 +26,11 @@ export async function getAttachmentsForTickets(
       size_bytes: Number(row.size_bytes),
     })
     grouped.set(ticketId, existing)
+  }
+
+  // Never hand out storage addresses: every file gets a signed, expiring app link.
+  for (const [ticketId, list] of Array.from(grouped.entries())) {
+    grouped.set(ticketId, await withSignedUrls(list))
   }
 
   return grouped

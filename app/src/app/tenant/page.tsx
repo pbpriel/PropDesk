@@ -146,9 +146,22 @@ export default function TenantPage() {
   }, [view])
 
   useEffect(() => {
+    // Never let a failed request crash the page (e.g. a preview with no database):
+    // keep the list empty and tell the tenant instead.
     fetch('/api/properties')
-      .then(r => r.json())
-      .then(setProperties)
+      .then(async r => {
+        const data = await r.json().catch(() => null)
+        if (r.ok && Array.isArray(data)) {
+          setProperties(data)
+        } else {
+          setProperties([])
+          setSubmitError('Properties could not be loaded. Please try again later.')
+        }
+      })
+      .catch(() => {
+        setProperties([])
+        setSubmitError('Properties could not be loaded. Please check your connection and try again.')
+      })
   }, [])
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
